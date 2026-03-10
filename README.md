@@ -1,108 +1,144 @@
-# Django Machine Learning Lab – Vehicle Analytics
+﻿# Django Machine Learning Lab – Vehicle Analytics
 
-This is the project built from `new-exercise/Last exercise - django_ml_lab_manual.pdf`.
+A simple Django web app that demonstrates end-to-end machine learning workflows using a vehicle dataset. It includes:
 
-## Prerequisites
+- **Exploratory Data Analysis** (EDA)
+- **Regression** model to predict vehicle selling price
+- **Classification** model to predict income category
+- **Clustering** model to segment clients into tiers
 
-- Python (recommended: **3.11+**)
-- Pip
+All models are trained automatically the first time a page is accessed, and results are rendered directly in the browser.
 
-## Dataset
+---
 
-The app reads:
+## 🧩 Project Structure
 
-- `dummy-data/vehicles_ml_dataset.csv`
+- manage.py – Django project entrypoint
+- config/ – Django settings, URLs, and WSGI/ASGI configuration
+- predictor/ – Main app containing views, templates, and evaluation logic
+- model_generators/ – ML training pipelines (regression, classification, clustering)
+- dummy-data/vehicles_ml_dataset.csv – Dataset used for training and evaluation
+- db.sqlite3 – Default SQLite database (used minimally)
 
-## Setup (Windows / PowerShell)
+---
 
-From this folder (`new-exercise/django_ml_project/`):
+## 📦 Requirements
 
-1) Create and activate a virtual environment:
+- Python **3.11+** (recommended)
+- pip
+
+Install dependencies:
+
+```powershell
+pip install -r requirements.txt
+```
+
+---
+
+## 🚀 Running the App
+
+From the project root:
+
+1) (Optional) Create and activate a virtual environment:
 
 ```powershell
 py -3.11 -m venv venv
 .\venv\Scripts\Activate.ps1
 ```
 
-If activation is blocked, run:
-
-```powershell
-Set-ExecutionPolicy -Scope CurrentUser RemoteSigned
-```
-
-2) Install dependencies:
-
-```powershell
-pip install -r requirements.txt
-```
-
-3) (Optional) Run migrations (not strictly needed since we don’t use DB models here):
-
-```powershell
-python manage.py migrate
-```
-
-## Run the app
+2) Run the server:
 
 ```powershell
 python manage.py runserver
 ```
 
-Open:
+3) Open in your browser:
 
-- `http://127.0.0.1:8000/`
+- http://127.0.0.1:8000/
 
-## What to test (quick checklist)
+---
 
-### 1) EDA page
+## 🧪 Key Pages (What to Test)
 
-- Open `http://127.0.0.1:8000/` (or `http://127.0.0.1:8000/data_exploration`)
-- Confirm you see:
-  - “Data Exploration” table (first rows)
-  - “Statistical Analysis” table (describe output)
+### 1) Data Exploration
 
-### 2) Regression (Price prediction)
+- URL: / or /data_exploration
+- Displays:
+  - First rows of the dataset
+  - Summary statistics (mean, std, min, max, etc.)
 
-- Go to `http://127.0.0.1:8000/regression_analysis`
-- Submit the form with any values
-- Confirm:
-  - A predicted price appears
-  - R2 score and comparison table appear
+### 2) Regression (Price Prediction)
 
-### 3) Classification (Income level)
+- URL: /regression_analysis
+- Enter values and submit to see:
+  - A predicted selling price
+  - R² score and prediction comparison table
 
-- Go to `http://127.0.0.1:8000/classification_analysis`
-- Submit the form
-- Confirm:
-  - A predicted income category appears
-  - Accuracy and comparison table appear
+### 3) Classification (Income Level)
 
-### 4) Clustering (Client segmentation)
+- URL: /classification_analysis
+- Enter feature values and submit to see:
+  - Predicted income category
+  - Model accuracy and comparison results
 
-- Go to `http://127.0.0.1:8000/clustering_analysis`
-- Submit the form
-- Confirm:
-  - Predicted price appears
-  - Cluster label appears (“Economy / Standard / Premium”)
-  - Silhouette score + summary table appear
+### 4) Clustering (Client Segmentation)
 
-## Notes about model files
+- URL: /clustering_analysis
+- Enter values and submit to see:
+  - Predicted client cluster (Economy / Standard / Premium / …)
+  - Silhouette score and cluster summary
 
-Models are trained automatically the first time you visit each ML page (if the `.pkl` file doesn’t exist yet):
+---
 
-- Regression: `model_generators/regression/regression_model.pkl`
-- Classification: `model_generators/classification/classification_model.pkl`
-- Clustering bundle (model + label mapping): `model_generators/clustering/clustering_model.pkl`
+## 🧠 How Models Work
 
-If you want to retrain from scratch, you can delete those `.pkl` files and reload the pages.
+### Training
 
-## Troubleshooting
+Models are trained on-demand when a serialized model file is missing. Trained artifacts are stored here:
 
-- **Blank/500 error on EDA page**: confirm `dummy-data/vehicles_ml_dataset.csv` exists.
-- **Import / package errors**: re-run `pip install -r requirements.txt` inside the activated venv.
+- Regression: model_generators/regression/regression_model.pkl
+- Classification: model_generators/classification/classification_model.pkl
+- Clustering: model_generators/clustering/clustering_model.pkl
+
+To retrain from scratch, delete those .pkl files and refresh the corresponding page.
+
+### Clustering CV (Coefficient of Variation)
+
+The clustering  cv metric is computed from silhouette samples as:
+
+```python
+cv = np.std(silhouette_samples) / np.mean(silhouette_samples)
+```
+
+---
+
+## 🧰 Development Notes
+
+### Running Migrations (Optional)
+
+This project does not rely heavily on the database, but you can run migrations:
+
+```powershell
+python manage.py migrate
+```
+
+### Common Troubleshooting
+
+- **Blank/500 error on EDA page**: ensure dummy-data/vehicles_ml_dataset.csv exists.
+- **Import errors**: run pip install -r requirements.txt in the active venv.
 - **Port already in use**:
 
 ```powershell
 python manage.py runserver 8001
 ```
 
+---
+
+## ✅ Notes
+
+- The app is intentionally lightweight and designed as an educational lab for ML workflows in Django.
+- Model training is deterministic via fixed random seeds (where applicable).
+
+---
+
+Enjoy exploring vehicle analytics! 🚗📊

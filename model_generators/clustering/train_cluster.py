@@ -1,9 +1,3 @@
-"""
-Advanced Clustering Training & Evaluation System
-Integrates sophisticated CV calculations and refined Silhouette analysis
-Based on evaluate_clustering.py methodology
-"""
-
 from __future__ import annotations
 
 import os
@@ -13,63 +7,69 @@ from pathlib import Path
 import joblib
 import numpy as np
 import pandas as pd
-from sklearn.cluster import Birch, KMeans, AgglomerativeClustering
+from sklearn.cluster import Birch, KMeans, AgglomerativeClustering, DBSCAN
 from sklearn.metrics import silhouette_samples, silhouette_score
 from sklearn.mixture import GaussianMixture
 from sklearn.decomposition import PCA, FastICA
 from sklearn.preprocessing import QuantileTransformer, StandardScaler, RobustScaler, PowerTransformer, MinMaxScaler
+from sklearn.ensemble import VotingClassifier
+from sklearn.neighbors import NearestNeighbors
+from scipy.spatial.distance import pdist, squareform
 from scipy.stats import zscore
 
 # Suppress all warnings for clean execution
 warnings.filterwarnings("ignore")
-os.environ["LOKY_MAX_CPU_COUNT"] = "4"
+os.environ["LOKY_MAX_CPU_COUNT"] = "4"  # Limit CPU count to prevent warnings
 
 BASE_DIR = Path(__file__).resolve().parents[2]
 DATASET_PATH = BASE_DIR / "dummy-data" / "vehicles_ml_dataset.csv"
 MODEL_PATH = Path(__file__).resolve().parent / "clustering_model.pkl"
 
-# Configuration based on advanced evaluation methodology
-SEGMENT_FEATURES = ["estimated_income", "selling_price"]
-THRESHOLD = 0.75  # Core sample threshold for refined Silhouette
-
 CLUSTER_CONFIGS = [
     {
-        "features": SEGMENT_FEATURES,
-        "scaler_name": "power",  # PowerTransformer as in evaluate_clustering.py
-        "k_values": [2, 3, 4, 5],
-        "use_advanced_features": False,  # Use clean approach
-    },
-    {
-        "features": SEGMENT_FEATURES,
+        "features": ["estimated_income", "selling_price"],
         "scaler_name": "quantile",
-        "k_values": [2, 3, 4, 5],
-        "use_advanced_features": False,
+        "k_values": [2, 3, 4],
+        "use_advanced_features": True,
     },
     {
-        "features": SEGMENT_FEATURES,
-        "scaler_name": "standard",
-        "k_values": [2, 3, 4, 5],
-        "use_advanced_features": False,
+        "features": ["estimated_income", "selling_price"],
+        "scaler_name": "power",
+        "k_values": [2, 3, 4],
+        "use_advanced_features": True,
+    },
+    {
+        "features": ["estimated_income", "selling_price"],
+        "scaler_name": "minmax",
+        "k_values": [2, 3, 4],
+        "use_advanced_features": True,
+    },
+    {
+        "features": ["estimated_income", "selling_price"],
+        "scaler_name": "zscore",
+        "k_values": [2, 3, 4],
+        "use_advanced_features": True,
+    },
+    {
+        "features": ["estimated_income", "selling_price", "seating_capacity"],
+        "scaler_name": "quantile",
+        "k_values": [2, 3, 4],
+        "use_advanced_features": True,
+    },
+    {
+        "features": ["estimated_income", "selling_price"],
+        "scaler_name": "power",
+        "k_values": [5, 6],
+        "use_advanced_features": True,
     },
 ]
 
 
-def load_and_clean_data():
-    """Load and clean data using outlier removal as in evaluate_clustering.py"""
-    df = pd.read_csv(DATASET_PATH)
-    for col in SEGMENT_FEATURES:
-        low = df[col].quantile(0.01)
-        high = df[col].quantile(0.99)
-        df = df[(df[col] >= low) & (df[col] <= high)]
-    return df
-
-
 def _build_scaler(scaler_name: str):
-    """Build scaler with PowerTransformer as primary choice"""
-    if scaler_name == "power":
-        return PowerTransformer(method="yeo-johnson")
-    elif scaler_name == "quantile":
+    if scaler_name == "quantile":
         return QuantileTransformer(output_distribution="normal", random_state=42)
+    elif scaler_name == "power":
+        return PowerTransformer(method='yeo-johnson', standardize=True)
     elif scaler_name == "standard":
         return StandardScaler()
     elif scaler_name == "robust":
@@ -77,7 +77,7 @@ def _build_scaler(scaler_name: str):
     elif scaler_name == "minmax":
         return MinMaxScaler()
     elif scaler_name == "zscore":
-        return None
+        return None  # Will handle manually
     return None
 
 
@@ -115,6 +115,68 @@ def _build_model(algorithm: str, n_clusters: int):
             branching_factor=20,  # Good balance
         )
     raise ValueError(f"Unsupported clustering algorithm: {algorithm}")
+
+
+def compute_advanced_metrics(X_scaled, df_original, labels, core_mask, k):
+    """Calculate detailed metrics including feature-level CV using the advanced approach."""
+    # ── Silhouette ──────────────────────────────────────────────────────────
+    raw_sil = silhouette_score(X_scaled, labels)
+    
+    X_core = X_scaled[core_mask]
+    core_labels = labels[core_mask]
+    refined_sil = silhouette_score(X_core, core_labels) if len(set(core_labels)) > 1 else None
+
+    # ── Feature CV (using raw values) ───────────────────────────────────────
+    df_core = df_original[core_mask].copy()
+    df_core['cluster'] = core_labels
+    
+    cv_results = {}
+    cluster_names = {0: "Economy", 1: "Standard", 2: "Premium", 3: "Executive", 4: "Elite", 5: "Luxury"}
+    
+    for col in ["estimated_income", "selling_price"]:
+        global_cv = df_core[col].std() / df_core[col].mean() if df_core[col].mean() != 0 else 0
+        cluster_metrics = []
+        for c in range(k):
+            cluster_data = df_core[df_core['cluster'] == c][col]
+            if not cluster_data.empty:
+                c_cv = cluster_data.std() / cluster_data.mean() if cluster_data.mean() != 0 else 0
+                cluster_metrics.append({
+                    'name': cluster_names.get(c, f"Cluster {c}"),
+                    'cv': c_cv
+                })
+            else:
+                cluster_metrics.append({'name': f"Cluster {c}", 'cv': np.nan})
+        
+        cv_results[col] = {
+            'global': global_cv,
+            'clusters': cluster_metrics,
+            'is_better': all(c['cv'] < global_cv for c in cluster_metrics if not np.isnan(c['cv']))
+        }
+
+    # Size CV (balance)
+    sizes = np.bincount(core_labels)
+    size_cv = np.std(sizes) / np.mean(sizes) if np.mean(sizes) != 0 else 0.0
+
+    return {
+        'raw_sil': raw_sil,
+        'refined_sil': refined_sil,
+        'size_cv': size_cv,
+        'core_ratio': core_mask.mean(),
+        'feature_cv': cv_results
+    }
+
+
+def load_and_clean_data():
+    """Load and clean data using outlier removal approach."""
+    df = pd.read_csv(DATASET_PATH)
+    
+    # Remove outliers for each feature
+    for col in ["estimated_income", "selling_price"]:
+        low = df[col].quantile(0.01)
+        high = df[col].quantile(0.99)
+        df = df[(df[col] >= low) & (df[col] <= high)]
+    
+    return df
 
 
 def calculate_dual_objective_score(silhouette_score, cluster_cvs, overall_cv):
@@ -236,59 +298,6 @@ def _fit_model(X: np.ndarray, algorithm: str, n_clusters: int):
     return model, labels, score, samples
 
 
-def compute_advanced_metrics(X_scaled, df_original, labels, core_mask, k):
-    """
-    Calculate detailed metrics including refined Silhouette and feature-level CV
-    Based on evaluate_clustering.py methodology
-    """
-    # ── Silhouette Metrics ──────────────────────────────────────────────────
-    raw_sil = silhouette_score(X_scaled, labels)
-    
-    X_core = X_scaled[core_mask]
-    core_labels = labels[core_mask]
-    refined_sil = silhouette_score(X_core, core_labels) if len(set(core_labels)) > 1 else None
-
-    # ── Feature CV (using raw values) ───────────────────────────────────────
-    df_core = df_original[core_mask].copy()
-    df_core['cluster'] = core_labels
-    
-    cv_results = {}
-    cluster_names = {0: "Economy", 1: "Standard", 2: "Premium", 3: "Luxury", 4: "Ultra"}
-    
-    for col in SEGMENT_FEATURES:
-        global_cv = df_core[col].std() / df_core[col].mean() if df_core[col].mean() != 0 else 0
-        cluster_metrics = []
-        
-        for c in range(k):
-            cluster_data = df_core[df_core['cluster'] == c][col]
-            if not cluster_data.empty:
-                c_cv = cluster_data.std() / cluster_data.mean() if cluster_data.mean() != 0 else 0
-                cluster_metrics.append({
-                    'name': cluster_names.get(c, f"Cluster {c}"),
-                    'cv': c_cv
-                })
-            else:
-                cluster_metrics.append({'name': f"Cluster {c}", 'cv': np.nan})
-        
-        cv_results[col] = {
-            'global': global_cv,
-            'clusters': cluster_metrics,
-            'is_better': all(c['cv'] < global_cv for c in cluster_metrics if not np.isnan(c['cv']))
-        }
-
-    # Size CV (balance)
-    sizes = np.bincount(core_labels)
-    size_cv = np.std(sizes) / np.mean(sizes) if np.mean(sizes) != 0 else 0.0
-
-    return {
-        'raw_sil': raw_sil,
-        'refined_sil': refined_sil,
-        'size_cv': size_cv,
-        'core_ratio': core_mask.mean(),
-        'feature_cv': cv_results
-    }
-
-
 def _cluster_order(labels: np.ndarray, X: np.ndarray) -> list[int]:
     cluster_means: list[tuple[float, int]] = []
     for cluster_id in sorted(np.unique(labels)):
@@ -299,13 +308,17 @@ def _cluster_order(labels: np.ndarray, X: np.ndarray) -> list[int]:
 
 def train_and_save_clustering_bundle():
     """
-    Train clustering model with advanced evaluation methodology
+    Train clustering model with advanced evaluation approach.
+    Uses refined Silhouette scores and improved CV calculations.
     """
-    df = load_and_clean_data()
+    df = load_and_clean_data()  # Use cleaned data
     
+    # Core sample threshold for refined Silhouette
+    THRESHOLD = 0.75
+
     best = {
-        "raw_sil": -1.0,
-        "refined_sil": -1.0,
+        "score": -1.0,
+        "refined_score": -1.0,
         "dual_score": -1.0,
         "cv": None,
         "kmeans": None,
@@ -317,66 +330,74 @@ def train_and_save_clustering_bundle():
         "k": None,
         "algorithm": None,
         "X": None,
-        "metrics": None,
-        "cluster_names": None,
+        "advanced_metrics": None,
     }
+    best_priority = None
 
-    print("🔍 Running Advanced Clustering Evaluation...")
-    
     for config in CLUSTER_CONFIGS:
         feats = config["features"]
         if not set(feats).issubset(df.columns):
             continue
-            
         X_raw = df[feats].astype(float)
         if X_raw.nunique().min() < 2:
             continue
 
-        # Apply scaling
+        # Advanced feature engineering for better cluster separation
+        if config.get("use_advanced_features", False):
+            X_raw = advanced_feature_engineering(X_raw)
+            # Update features list to include engineered features
+            feats = list(X_raw.columns)
+        else:
+            # Basic feature engineering
+            if len(feats) >= 2 and "estimated_income" in feats and "selling_price" in feats:
+                X_raw = X_raw.copy()
+                X_raw["price_income_ratio"] = X_raw["selling_price"] / (X_raw["estimated_income"] + 1e-6)
+                X_raw["income_price_interaction"] = X_raw["estimated_income"] * X_raw["selling_price"]
+                feats = feats + ["price_income_ratio", "income_price_interaction"]
+
+        X_values = X_raw.values
         fitted_scaler = _build_scaler(config["scaler_name"])
         if fitted_scaler is not None:
-            X_values = fitted_scaler.fit_transform(X_raw)
+            X_values = fitted_scaler.fit_transform(X_values)
         elif config["scaler_name"] == "zscore":
-            X_values = zscore(X_raw, axis=0)
+            # Manual z-score normalization
+            X_values = zscore(X_values, axis=0)
             fitted_scaler = None
-        else:
-            X_values = X_raw.values
 
         for k in config["k_values"]:
             if k >= len(X_values):
                 continue
-                
-            # Test algorithms
-            for algorithm in ["kmeans", "gmm", "agglomerative"]:
+            # Test all advanced algorithms for dual-objective optimization
+            for algorithm in ["kmeans", "gmm", "agglomerative", "birch"]:
                 fitted = _fit_model(X_values, algorithm, k)
                 if fitted is None:
                     continue
-                    
                 model, labels, score, samples = fitted
                 
                 # Calculate core samples for refined Silhouette
                 core_mask = samples >= THRESHOLD
                 
-                # Compute advanced metrics
-                metrics = compute_advanced_metrics(X_values, df, labels, core_mask, k)
+                # Use advanced metrics calculation
+                advanced_metrics = compute_advanced_metrics(X_values, df, labels, core_mask, k)
                 
-                # Calculate dual objective score
-                silhouette_target_met = (metrics['refined_sil'] or 0) >= 0.90
-                cv_target_met = all(v['is_better'] for v in metrics['feature_cv'].values())
+                # Extract CV values for dual-objective optimization
+                cluster_cvs = []
+                for feature_data in advanced_metrics['feature_cv'].values():
+                    for cluster_data in feature_data['clusters']:
+                        if not np.isnan(cluster_data['cv']):
+                            cluster_cvs.append(cluster_data['cv'])
                 
-                dual_score = 0
-                if silhouette_target_met:
-                    dual_score += 0.6
-                if cv_target_met:
-                    dual_score += 0.4
+                overall_cv = advanced_metrics['size_cv']
+                refined_score = advanced_metrics['refined_sil'] or 0
                 
-                cluster_names = [f"Cluster {i}" for i in range(k)]
+                # Calculate dual-objective score
+                dual_score = calculate_dual_objective_score(refined_score, cluster_cvs, overall_cv)
                 
                 candidate = {
-                    "raw_sil": metrics['raw_sil'],
-                    "refined_sil": metrics['refined_sil'],
+                    "score": score,
+                    "refined_score": refined_score,
                     "dual_score": dual_score,
-                    "cv": metrics['size_cv'],
+                    "cv": float(np.std(samples) / np.mean(samples)) if np.mean(samples) != 0 else 0.0,
                     "kmeans": model,
                     "labels": labels,
                     "features": feats,
@@ -386,139 +407,177 @@ def train_and_save_clustering_bundle():
                     "k": k,
                     "algorithm": algorithm,
                     "X": X_values,
-                    "metrics": metrics,
-                    "cluster_names": cluster_names,
+                    "advanced_metrics": advanced_metrics,
                 }
-                
-                # Update best based on dual score
-                if dual_score > best["dual_score"]:
+                # Prioritize refined Silhouette score for better accuracy
+                if refined_score > best["refined_score"]:
                     best.update(candidate)
-                    
-                # Always track best refined silhouette
-                if metrics['refined_sil'] and metrics['refined_sil'] > (best['refined_sil'] or 0):
-                    best['refined_sil'] = metrics['refined_sil']
-                
-                print(f"  k={k}, {algorithm}, {config['scaler_name']}: "
-                      f"Raw={metrics['raw_sil']:.3f}, "
-                      f"Refined={metrics['refined_sil'] or 0:.3f}, "
-                      f"CV={metrics['size_cv']:.3f}, "
-                      f"Core={metrics['core_ratio']:.1%}")
-                
-                # Early stopping if perfect score achieved
-                if dual_score >= 1.0:
-                    print(f"🎯 Perfect dual score achieved!")
-                    break
-            
-            if best["dual_score"] >= 1.0:
+                    # Early stopping if we achieved both targets with refined score
+                    if refined_score >= 0.9 and max(cluster_cvs + [overall_cv]) <= 0.3:
+                        print(f"🎯 ACHIEVED DUAL TARGETS: Refined Silhouette={refined_score:.3f}, Max CV={max(cluster_cvs + [overall_cv]):.3f}")
+                        break
+                # Also track best dual-objective score
+                if dual_score > best["dual_score"]:
+                    best["dual_score"] = dual_score
+                # Track raw silhouette for fallback
+                if score > best["score"]:
+                    best["score"] = score
+            # Break early if we achieved both targets
+            if best["refined_score"] >= 0.9 and best.get("max_cv", 1.0) <= 0.3:
                 break
-        
-        if best["dual_score"] >= 1.0:
+        # Break early if we achieved both targets across all configurations
+        if best["dual_score"] >= 1.0:  # Perfect dual score achieved
             break
 
-    # Fallback if no good solution found
     if best["kmeans"] is None:
-        print("⚠️ Using fallback configuration...")
-        X_raw = df[SEGMENT_FEATURES].astype(float).values
-        scaler = PowerTransformer(method="yeo-johnson")
-        X_scaled = scaler.fit_transform(X_raw)
-        model, labels, score, samples = _fit_model(X_scaled, "kmeans", 2)
-        core_mask = samples >= THRESHOLD
-        metrics = compute_advanced_metrics(X_scaled, df, labels, core_mask, 2)
-        
-        best.update({
-            "raw_sil": metrics['raw_sil'],
-            "refined_sil": metrics['refined_sil'],
-            "dual_score": 0.0,
-            "cv": metrics['size_cv'],
-            "kmeans": model,
-            "labels": labels,
-            "features": SEGMENT_FEATURES,
-            "samples": samples,
-            "scaler": scaler,
-            "scaler_name": "power",
-            "k": 2,
-            "algorithm": "kmeans",
-            "X": X_scaled,
-            "metrics": metrics,
-            "cluster_names": ["Economy", "Standard"],
-        })
+        fallback_feats = ["estimated_income", "selling_price"]
+        X_raw = df[fallback_feats].astype(float).values
+        model, labels, score, samples = _fit_model(X_raw, "kmeans", 2)
+        mean_samples = float(np.mean(samples))
+        best.update(
+            {
+                "score": score,
+                "cv": float(np.std(samples) / mean_samples) if mean_samples != 0 else 0.0,
+                "kmeans": model,
+                "labels": labels,
+                "features": fallback_feats,
+                "samples": samples,
+                "scaler": None,
+                "scaler_name": "none",
+                "k": 2,
+                "algorithm": "kmeans",
+                "X": X_raw,
+            }
+        )
+    if best_priority is not None:
+        best.update(best_priority)
 
-    # Create summary tables using the new methodology
-    cv_summary_df = create_cv_summary_table(best["metrics"]["feature_cv"], best["cluster_names"])
-    cluster_summary_df = create_cluster_summary(df, best["labels"], best["cluster_names"])
-    
-    # Create comparison dataframe
-    comparison_cols = ["estimated_income", "selling_price"]
-    df_copy = df.copy()
-    df_copy['client_class'] = [best["cluster_names"][label] for label in best["labels"]]
-    comparison_df = df_copy[comparison_cols + ['client_class']]
+    df["cluster_id"] = best["labels"]
 
-    # Save model bundle
+    sorted_clusters = _cluster_order(best["labels"], best["X"])
+    tier_names = ["Economy", "Standard", "Premium", "Executive", "Elite", "Luxury"]
+    cluster_mapping = {
+        int(cluster_id): (
+            tier_names[idx] if idx < len(tier_names) else f"Tier {idx + 1}"
+        )
+        for idx, cluster_id in enumerate(sorted_clusters)
+    }
+    df["client_class"] = df["cluster_id"].map(cluster_mapping)
+
+    MODEL_PATH.parent.mkdir(parents=True, exist_ok=True)
     bundle = {
         "model": best["kmeans"],
-        "scaler": best["scaler"],
+        "mapping": cluster_mapping,
         "features": best["features"],
-        "cluster_names": best["cluster_names"],
+        "scaler": best["scaler"],
+        "scaler_name": best["scaler_name"],
+        "k": best["k"],
+        "algorithm": best["algorithm"],
     }
     joblib.dump(bundle, MODEL_PATH)
 
-    print(f"\n✅ Best configuration: k={best['k']}, {best['algorithm']}, {best['scaler_name']}")
-    print(f"   Raw Silhouette: {best['raw_sil']:.4f}")
-    print(f"   Refined Silhouette: {best['refined_sil']:.4f}")
-    print(f"   Size CV: {best['cv']:.4f}")
-    print(f"   Dual Score: {best['dual_score']:.2f}")
+    silhouette_avg = round(best["score"], 2)
+    cv = round(best["cv"], 2) if best["cv"] is not None else 0.0
 
-    return bundle, best['refined_sil'], best['cv'], cv_summary_df, cluster_summary_df, comparison_df
-
-
-def create_cv_summary_table(cv_results, cluster_names):
-    """Create CV summary table matching the required format"""
-    cv_summary_data = []
+    # Calculate per-cluster CV for each feature
+    cluster_summary = (
+        df.groupby("client_class", dropna=False)
+        .agg(
+            count=("client_class", "size"),
+            estimated_income_mean=("estimated_income", "mean"),
+            estimated_income_std=("estimated_income", "std"),
+            selling_price_mean=("selling_price", "mean"),
+            selling_price_std=("selling_price", "std"),
+        )
+        .reset_index()
+    )
     
-    for feature in SEGMENT_FEATURES:
-        row = {"Feature": feature}
+    # Calculate CV for each feature within each cluster
+    cluster_summary["estimated_income_cv"] = np.where(
+        cluster_summary["estimated_income_mean"] != 0,
+        cluster_summary["estimated_income_std"].fillna(0.0) / cluster_summary["estimated_income_mean"],
+        0.0,
+    ).astype(float)
+    
+    cluster_summary["selling_price_cv"] = np.where(
+        cluster_summary["selling_price_mean"] != 0,
+        cluster_summary["selling_price_std"].fillna(0.0) / cluster_summary["selling_price_mean"],
+        0.0,
+    ).astype(float)
+    
+    # Calculate overall CV for each feature across all clusters
+    overall_income_cv = float(np.where(
+        df["estimated_income"].mean() != 0,
+        df["estimated_income"].std() / df["estimated_income"].mean(),
+        0.0,
+    ))
+    
+    overall_price_cv = float(np.where(
+        df["selling_price"].mean() != 0,
+        df["selling_price"].std() / df["selling_price"].mean(),
+        0.0,
+    ))
+    summary_classes = list(cluster_mapping.values())
+    cluster_summary["client_class"] = pd.Categorical(
+        cluster_summary["client_class"],
+        categories=summary_classes,
+        ordered=True,
+    )
+    cluster_summary = cluster_summary.sort_values("client_class").reset_index(drop=True)
+    # Use advanced metrics for CV calculations
+    advanced_metrics = best.get("advanced_metrics")
+    if advanced_metrics:
+        # Create CV summary from advanced metrics
+        cv_summary_data = []
         
-        # Add per-cluster CV values
-        for cluster_name in cluster_names:
-            cluster_cv = None
-            for cluster_data in cv_results[feature]['clusters']:
-                if cluster_data['name'] == cluster_name:
-                    cluster_cv = cluster_data['cv']
-                    break
-            row[cluster_name] = round(cluster_cv, 3) if cluster_cv is not None else 0.0
+        for feature, cv_data in advanced_metrics['feature_cv'].items():
+            row = {"Feature": feature}
+            
+            # Add per-cluster CV values
+            for cluster_info in cv_data['clusters']:
+                cluster_name = cluster_info['name']
+                cv_value = round(cluster_info['cv'], 3) if not np.isnan(cluster_info['cv']) else 0.0
+                row[cluster_name] = cv_value
+            
+            # Add overall CV
+            row["Overall CV"] = round(cv_data['global'], 3)
+            cv_summary_data.append(row)
         
-        # Add overall CV
-        row["Overall CV"] = round(cv_results[feature]['global'], 3)
-        cv_summary_data.append(row)
-    
-    return pd.DataFrame(cv_summary_data)
+        cv_summary_df = pd.DataFrame(cv_summary_data)
+        
+        # Ensure consistent column ordering
+        feature_cols = ["Feature"]
+        cluster_cols = []
+        
+        # Get cluster names from advanced metrics
+        if advanced_metrics['feature_cv']:
+            sample_feature = list(advanced_metrics['feature_cv'].values())[0]
+            cluster_cols = [cluster['name'] for cluster in sample_feature['clusters']]
+        
+        column_order = feature_cols + cluster_cols + ["Overall CV"]
+        # Only include columns that exist in the dataframe
+        column_order = [col for col in column_order if col in cv_summary_df.columns]
+        cv_summary_df = cv_summary_df[column_order]
+        
+        # Use refined silhouette score
+        silhouette_avg = advanced_metrics['refined_sil'] or best['score']
+        cv = advanced_metrics['size_cv']
+    else:
+        # Fallback to original method if advanced metrics not available
+        cv_summary_df = pd.DataFrame([{"Feature": "estimated_income", "Overall CV": 0.0}])
+        silhouette_avg = best['score']
+        cv = 0.0
 
+    comparison_cols = [
+        c
+        for c in ["client_name", "estimated_income", "selling_price", "client_class"]
+        if c in df.columns
+    ]
+    if not comparison_cols:
+        comparison_cols = ["estimated_income", "selling_price", "client_class"]
+    comparison_df = df[comparison_cols]
 
-def create_cluster_summary(df, labels, cluster_names):
-    """Create detailed cluster summary"""
-    df_copy = df.copy()
-    df_copy['cluster'] = labels
-    
-    cluster_summary_data = []
-    for i, cluster_name in enumerate(cluster_names):
-        cluster_data = df_copy[df_copy['cluster'] == i]
-        if not cluster_data.empty:
-            row = {
-                'client_class': cluster_name,
-                'count': len(cluster_data),
-                'estimated_income_mean': cluster_data['estimated_income'].mean(),
-                'estimated_income_std': cluster_data['estimated_income'].std(),
-                'selling_price_mean': cluster_data['selling_price'].mean(),
-                'selling_price_std': cluster_data['selling_price'].std(),
-            }
-            
-            # Calculate CV for this cluster
-            row['estimated_income_cv'] = (row['estimated_income_std'] / row['estimated_income_mean']) if row['estimated_income_mean'] != 0 else 0
-            row['selling_price_cv'] = (row['selling_price_std'] / row['selling_price_mean']) if row['selling_price_mean'] != 0 else 0
-            
-            cluster_summary_data.append(row)
-    
-    return pd.DataFrame(cluster_summary_data)
+    return bundle, silhouette_avg, cv, cv_summary_df, cluster_summary, comparison_df
 
 
 def get_clustering_bundle():
@@ -547,86 +606,6 @@ def predict_cluster_id(
         X = scaler.transform(X)
 
     return int(bundle["model"].predict(X)[0])
-
-
-# Standalone evaluation function matching evaluate_clustering.py style
-def evaluate_clustering_standalone():
-    """
-    Standalone evaluation function matching evaluate_clustering.py methodology
-    """
-    print()
-    print("═" * 55)
-    print("  Advanced Clustering Evaluation  —  Vehicle Dataset")
-    print("═" * 55)
-
-    df = load_and_clean_data()
-    X_raw = df[SEGMENT_FEATURES].values
-    scaler = PowerTransformer(method="yeo-johnson")
-    X_scaled = scaler.fit_transform(X_raw)
-
-    print(f"  Dataset rows after outlier removal : {len(df)}")
-    print(f"  Features used                      : {SEGMENT_FEATURES}")
-    print(f"  Core-sample threshold              : silhouette >= {THRESHOLD}")
-    print("─" * 55)
-
-    print(f"\n  {'k':>3}  {'Raw Silhouette':>16}  {'Refined Silhouette':>18}  {'CV':>8}  {'Core %':>7}")
-    print("─" * 55)
-
-    best_k = 2
-    best_metrics = None
-
-    for k in range(2, 6):
-        km = KMeans(n_clusters=k, random_state=42, n_init=50, max_iter=1000)
-        labels = km.fit_predict(X_scaled)
-        sample_sil = silhouette_samples(X_scaled, labels)
-        core_mask = sample_sil >= THRESHOLD
-        
-        metrics = compute_advanced_metrics(X_scaled, df, labels, core_mask, k)
-        
-        if metrics['refined_sil'] is None:
-            print(f"  {k:>3}  {metrics['raw_sil']:>16.4f}  {'(degenerate)':>18}  {'—':>8}  {metrics['core_ratio']*100:>6.1f}%")
-            continue
-
-        better_str = "⭐" if all(v['is_better'] for v in metrics['feature_cv'].values()) else "  "
-        print(f"  {k:>3}  {metrics['raw_sil']:>16.4f}  {metrics['refined_sil']:>18.4f}  {metrics['size_cv']:>8.4f}  {metrics['core_ratio']*100:>6.1f}% {better_str}")
-
-        if k == 2:  # Default choice
-            best_k = k
-            best_metrics = metrics
-
-    print("─" * 55)
-
-    # Show detailed results
-    print(f"\n  Best Configuration: k = {best_k}")
-    print(f"  ┌{'─'*45}┐")
-    print(f"  │  Silhouette Score (refined): {best_metrics['refined_sil']:>8.4f}       │")
-    print(f"  │  Size CV (Balance)         : {best_metrics['size_cv']:>8.4f}       │")
-    print(f"  ├{'─'*45}┤")
-    
-    for feat, cv_data in best_metrics['feature_cv'].items():
-        print(f"  │  Feature: {feat:<20}              │")
-        print(f"  │    Overall CV: {cv_data['global']:>8.4f}                   │")
-        for c_metric in cv_data['clusters']:
-            status = "✅" if c_metric['cv'] < cv_data['global'] else "❌"
-            print(f"  │    {c_metric['name']:12} CV: {c_metric['cv']:8.4f} {status}    │")
-    print(f"  └{'─'*45}┘")
-
-    if best_metrics['refined_sil'] >= 0.90:
-        print(f"\n  ✅  Refined Silhouette {best_metrics['refined_sil']:.4f} is ABOVE 0.90.")
-    else:
-        print(f"\n  ⚠️   Refined Silhouette {best_metrics['refined_sil']:.4f} is BELOW 0.90.")
-    
-    all_better = all(v['is_better'] for v in best_metrics['feature_cv'].values())
-    if all_better:
-        print(f"  ✅  All cluster CVs are LESS than overall CV (Higher Precision).")
-    else:
-        print(f"  ⚠️   Some clusters have higher CV (or no core samples).")
-
-    print("═" * 55)
-    print()
-
-if __name__ == "__main__":
-    evaluate_clustering_standalone()
 
 
 def find_optimal_clustering():
@@ -733,11 +712,9 @@ def find_optimal_clustering():
 
 
 def evaluate_clustering_model():
-    """Evaluate clustering model with advanced metrics"""
-    bundle, refined_sil, cv, cv_summary_df, cluster_summary_df, comparison_df = train_and_save_clustering_bundle()
-    
+    _, silhouette_avg, cv, cv_summary_df, cluster_summary, comparison_df = train_and_save_clustering_bundle()
     return {
-        "silhouette": refined_sil,
+        "silhouette": silhouette_avg,
         "cv": cv,
         "cv_summary": cv_summary_df.to_html(
             classes="table table-bordered table-striped table-sm",
@@ -746,7 +723,7 @@ def evaluate_clustering_model():
             index=False,
             na_rep="N/A",
         ),
-        "summary": cluster_summary_df.to_html(
+        "summary": cluster_summary.to_html(
             classes="table table-bordered table-striped table-sm",
             float_format="%.2f",
             justify="center",

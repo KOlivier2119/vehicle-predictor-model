@@ -77,6 +77,28 @@ def clustering_analysis(request):
 
     regression_bundle = get_regression_model()
     evaluations = evaluate_clustering_model()
+    if "precision_report" in evaluations and "cv_summary" not in evaluations:
+        report = evaluations["precision_report"]
+        rows = []
+        for f in report:
+            row = {"Feature": f["feature"]}
+            for c in f["clusters"]:
+                row[c["name"]] = c["cv"]
+            row["Overall CV"] = f["global_cv"]
+            rows.append(row)
+        df_cv = pd.DataFrame(rows)
+        if len(report) > 0:
+            cols = ["Feature"] + [c["name"] for c in report[0]["clusters"]] + ["Overall CV"]
+            cols = [c for c in cols if c in df_cv.columns]
+            df_cv = df_cv[cols]
+        evaluations["cv_summary"] = df_cv.to_html(
+            classes="table table-bordered table-striped table-sm",
+            float_format="%.3f",
+            justify="center",
+            index=False,
+            na_rep="N/A",
+        )
+
     cluster_bundle = get_clustering_bundle()
     cluster_mapping = cluster_bundle["mapping"]
 
